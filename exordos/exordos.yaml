@@ -1,0 +1,16 @@
+build:
+  deps:
+  - dst: /opt/keycloak/exordos
+    path:
+      src: .
+  elements:
+  - manifest: manifests/keycloak.yaml.j2
+    images:
+    - name: keycloak
+      format: zst
+      profile: exordos_base
+      script: images/install.sh
+      override:
+        disk_size: 12G
+        memory: 6144
+  - manifest: manifests/keycloak_publication.yaml.j2

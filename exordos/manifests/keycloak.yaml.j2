@@ -1,0 +1,225 @@
+name: keycloak
+tags:
+- user
+description: 'Identity and access management server: SSO, user federation, and OIDC, OAuth 2.0 and SAML authentication for your applications.'
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: 0.0.0
+  dbaas:
+    from_version: 2.2.4
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  pg18:
+    element: $dbaas
+    kind: resource
+    link: $dbaas.types.postgres.versions.$pg18
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+resources:
+  $core.compute.nodes:
+    keycloak_node:
+      name: keycloak
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $keycloak.imports.$var_default_cores:value
+      ram: $keycloak.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 12
+          image: "{{ images.keycloak }}"
+          label: root
+        - size: $core.vs.variables.$keycloak_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    keycloak_realm_ingress_ipv4:
+      name: keycloak_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    keycloak_realm_public_scheme:
+      name: keycloak_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    keycloak_data_disk_size:
+      name: keycloak_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    keycloak_realm_ingress_ipv4:
+      name: keycloak_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$keycloak_realm_ingress_ipv4:uuid
+      value: 10.20.0.2
+    keycloak_realm_public_scheme:
+      name: keycloak_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$keycloak_realm_public_scheme:uuid
+      value: https
+    keycloak_data_disk_size:
+      name: keycloak data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$keycloak_data_disk_size:uuid
+  $core.config.configs:
+    keycloak_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/keycloak/keycloak.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$keycloak_node:uuid
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_keycloak-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # External domain this Keycloak is published on (e.g. keycloak.example.com). Keycloak requires a public hostname to start.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Cache mode; 'local' for a single node (no JGroups clustering). Set to 'ispn' only for a real multi-node cluster.
+          KC_CACHE=local
+          # Public base URL of this Keycloak (e.g. https://keycloak.example.com); when unset the element sets it from the address the realm publishes (EXORDOS_PUBLIC_URL). Keycloak refuses to start in production without a hostname; strict mode must stay on.
+          # KC_HOSTNAME is set below from EXORDOS_PUBLIC_URL; a deployer's own
+          # domain replaces that value here.
+          # Serve the plain HTTP listener on 8080; TLS terminates at the realm's load balancer.
+          KC_HTTP_ENABLED=true
+          # Trust X-Forwarded-* headers from the load balancer for scheme and client address.
+          KC_PROXY_HEADERS=xforwarded
+          # JVM heap options for kc.sh; its own -Xmx default (512m) outside containers overrides JAVA_TOOL_OPTIONS, so size the heap here.
+          JAVA_OPTS_KC_HEAP='-XX:MaxRAMPercentage=70 -XX:InitialRAMPercentage=50'
+          # Initial admin user name, used only when the master realm is first created; meant to be replaced by a permanent admin.
+          KC_BOOTSTRAP_ADMIN_USERNAME=admin
+          # Switched off (the plan's dependencies): OpenTelemetry tracing / OTLP export.
+          # KC_TRACING_ENABLED: left unset - off without it.
+          KC_DB_PASSWORD='{$core.secret.passwords.$keycloak_postgres_password:value}'
+          KC_DB_URL_HOST='{$dbaas.types.postgres.instances.$keycloak_postgres:join(ipsv4)}'
+          KC_DB_URL_PORT='5432'
+          KC_DB_USERNAME='{$dbaas.types.postgres.instances.$keycloak_postgres.users.$keycloak_postgres_user:name}'
+          KC_DB_URL_DATABASE='{$dbaas.types.postgres.instances.$keycloak_postgres.databases.$keycloak_postgres_db:name}'
+          KC_BOOTSTRAP_ADMIN_PASSWORD='{$core.secret.passwords.$keycloak_secret_kc_bootstrap_admin_password:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$keycloak_realm_public_scheme:value}://{$core.dns.domains.records.$keycloak_dns:full_name}'
+          # Keycloak's public hostname (issuer, redirects, links in mail): the address the realm publishes this element at. Expanded by the shell that sources this file; keep it after the EXORDOS_PUBLIC_URL line.
+          KC_HOSTNAME=$EXORDOS_PUBLIC_URL
+          "
+  $core.em.services:
+    keycloak_keycloak:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: keycloak-keycloak
+      path: /opt/keycloak/exordos/images/run.sh . ./server/bin/kc.sh start --optimized
+      user: root
+      target:
+        kind: node
+        node: $core.compute.nodes.$keycloak_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $keycloak.imports.$core_lb.backend_pools:
+    keycloak_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $keycloak.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$keycloak_node:default_network:ipv4
+        port: 8080
+        weight: 1
+  $core.dns.domains.records:
+    keycloak_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: keycloak
+        address: $core.vs.variables.$keycloak_realm_ingress_ipv4:value
+  $keycloak.imports.$core_lb.vhosts:
+    keycloak_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $keycloak.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$keycloak_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$keycloak_http.routes:
+    keycloak_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$keycloak_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$keycloak_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    keycloak_postgres_password:
+      name: keycloak_postgres_password
+      description: keycloak database password
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    keycloak_secret_kc_bootstrap_admin_password:
+      name: keycloak_secret_kc_bootstrap_admin_password
+      description: keycloak KC_BOOTSTRAP_ADMIN_PASSWORD
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+  $dbaas.types.postgres.instances:
+    keycloak_postgres:
+      name: keycloak-postgres
+      nodes_number: 1
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cpu: 1
+      ram: 1024
+      disk_size: 15
+      version: $keycloak.imports.$pg18:uuid
+  $dbaas.types.postgres.instances.$keycloak_postgres.users:
+    keycloak_postgres_user:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: keycloak_postgres_user
+      password: $core.secret.passwords.$keycloak_postgres_password:value
+      instance: $dbaas.types.postgres.instances.$keycloak_postgres:uuid
+  $dbaas.types.postgres.instances.$keycloak_postgres.databases:
+    keycloak_postgres_db:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: keycloak_postgres_db
+      owner: $dbaas.types.postgres.instances.$keycloak_postgres.users.$keycloak_postgres_user:uuid
+      instance: $dbaas.types.postgres.instances.$keycloak_postgres:uuid
+exports:
+  var_keycloak_realm_ingress_ipv4:
+    link: $core.vs.variables.$keycloak_realm_ingress_ipv4
+  var_keycloak_realm_public_scheme:
+    link: $core.vs.variables.$keycloak_realm_public_scheme
+  elementizer_publication_pool_keycloak_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$keycloak_ui_pool
