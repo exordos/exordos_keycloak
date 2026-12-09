@@ -7,7 +7,9 @@ version: "{{ version }}"
 api_version: v1
 requirements:
   core:
-    from_version: 0.0.0
+    from_version: "0.6.8"
+  ecosystem_realm:
+    from_version: "0.6.8"
   dbaas:
     from_version: 2.2.4
 imports:
@@ -27,6 +29,10 @@ imports:
     element: $core
     kind: resource
     link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    kind: resource
+    link: $core.vs.variables.$realm_ingress_ipv4
 resources:
   $core.compute.nodes:
     keycloak_node:
@@ -43,6 +49,13 @@ resources:
         - size: $core.vs.variables.$keycloak_data_disk_size:value
           label: data
   $core.vs.variables:
+    keycloak_realm_public_record:
+      name: keycloak_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags: [user]
     keycloak_realm_ingress_ipv4:
       name: keycloak_realm_ingress_ipv4
       project_id: 12345678-c625-4fee-81d5-f691897b8142
@@ -62,11 +75,16 @@ resources:
         kind: selector
         selector_strategy: latest
   $core.vs.values:
+    keycloak_realm_public_record:
+      name: keycloak_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$keycloak_realm_public_record:uuid
+      value: keycloak
     keycloak_realm_ingress_ipv4:
       name: keycloak_realm_ingress_ipv4
       project_id: 12345678-c625-4fee-81d5-f691897b8142
       variable: $core.vs.variables.$keycloak_realm_ingress_ipv4:uuid
-      value: 10.20.0.2
+      value: $keycloak.imports.$var_realm_ingress_ipv4:value
     keycloak_realm_public_scheme:
       name: keycloak_realm_public_scheme
       project_id: 12345678-c625-4fee-81d5-f691897b8142
@@ -148,7 +166,7 @@ resources:
       type: A
       record:
         kind: A
-        name: keycloak
+        name: $core.vs.variables.$keycloak_realm_public_record:value
         address: $core.vs.variables.$keycloak_realm_ingress_ipv4:value
   $keycloak.imports.$core_lb.vhosts:
     keycloak_http:
@@ -217,6 +235,8 @@ resources:
       owner: $dbaas.types.postgres.instances.$keycloak_postgres.users.$keycloak_postgres_user:uuid
       instance: $dbaas.types.postgres.instances.$keycloak_postgres:uuid
 exports:
+  var_keycloak_realm_public_record:
+    link: $core.vs.variables.$keycloak_realm_public_record
   var_keycloak_realm_ingress_ipv4:
     link: $core.vs.variables.$keycloak_realm_ingress_ipv4
   var_keycloak_realm_public_scheme:
